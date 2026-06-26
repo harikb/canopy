@@ -70,6 +70,7 @@ export function TerminalView({
   const spawnedRef = useRef(false);
   const terminalIdRef = useRef<string | null>(null);
   const roRef = useRef<ResizeObserver | null>(null);
+  const resizeDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const currentStatusRef = useRef<TabStatus>(tab.status);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -106,6 +107,7 @@ export function TerminalView({
         fontFamily: "'SF Mono', 'Fira Code', 'Cascadia Code', Menlo, monospace",
         fontSize: 13,
         lineHeight: 1.2,
+        scrollback: 10000,
         theme: XTERM_THEME,
         allowProposedApi: true,
       });
@@ -136,6 +138,7 @@ export function TerminalView({
       fontFamily: "'SF Mono', 'Fira Code', 'Cascadia Code', Menlo, monospace",
       fontSize: 13,
       lineHeight: 1.2,
+      scrollback: 10000,
       theme: XTERM_THEME,
       allowProposedApi: true,
     });
@@ -273,12 +276,17 @@ export function TerminalView({
       });
 
       const ro = new ResizeObserver(() => {
-        if (container) {
-          const { width, height } = container.getBoundingClientRect();
-          if (width === 0 || height === 0) return; // Skip resize when hidden
+        if (!container) return;
+        const { width, height } = container.getBoundingClientRect();
+        if (width === 0 || height === 0) return;
+        // Debounce: hold off fit() + PTY resize until the drag settles.
+        // This prevents intermediate column widths from being stored in the
+        // scrollback buffer, which would appear as garbled lines when scrolling up.
+        if (resizeDebounceRef.current) clearTimeout(resizeDebounceRef.current);
+        resizeDebounceRef.current = setTimeout(() => {
           fitAddon.fit();
           resizeTerminal(termId, xterm.rows, xterm.cols).catch(console.error);
-        }
+        }, 150);
       });
       ro.observe(container);
       roRef.current = ro;
@@ -296,6 +304,7 @@ export function TerminalView({
   useEffect(() => {
     return () => {
       if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
+      if (resizeDebounceRef.current) clearTimeout(resizeDebounceRef.current);
       roRef.current?.disconnect();
       xtermRef.current?.dispose();
       if (terminalIdRef.current) {
